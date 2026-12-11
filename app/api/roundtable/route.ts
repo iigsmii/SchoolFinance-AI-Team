@@ -5,6 +5,14 @@ export const runtime = "nodejs";
 const Input = z.object({ prompt: z.string().trim().min(5).max(12000) });
 
 export async function POST(request: Request) {
+  const ownerPassword = process.env.AI_TEAM_OWNER_PASSWORD;
+  if (!ownerPassword) {
+    return NextResponse.json({ error: "احراز هویت مالک روی سرور پیکربندی نشده است." }, { status: 503 });
+  }
+  if (request.headers.get("x-owner-access-key") !== ownerPassword) {
+    return NextResponse.json({ error: "دسترسی غیرمجاز است." }, { status: 401 });
+  }
+
   const parsed = Input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "متن مسئله باید بین ۵ تا ۱۲۰۰۰ نویسه باشد." }, { status: 400 });
@@ -17,9 +25,10 @@ export async function POST(request: Request) {
 
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (process.env.AGENT_SERVICE_TOKEN) {
-      headers.Authorization = `Bearer ${process.env.AGENT_SERVICE_TOKEN}`;
+    if (!process.env.AGENT_SERVICE_TOKEN) {
+      return NextResponse.json({ error: "توکن داخلی سرویس روی سرور پیکربندی نشده است." }, { status: 503 });
     }
+    headers.Authorization = `Bearer ${process.env.AGENT_SERVICE_TOKEN}`;
     const upstream = await fetch(`${serviceUrl.replace(/\/$/, "")}/review`, {
       method: "POST",
       headers,
