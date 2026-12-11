@@ -19,7 +19,7 @@ Never commit .env files, provider keys, service-account JSON, or real school/ban
 
 ## Access policy: owner only
 
-The AI Team dashboard and backend are for the repository owner only. Do not create accounts for school managers, invite school staff, or expose the dashboard as a school-user feature. Keep registration disabled and deny all other identities by default. If owner identity cannot be securely verified, keep the service private.
+The AI Team dashboard and backend are for the repository owner only. Do not create accounts for school managers, invite school staff, or expose the dashboard as a school-user feature. There is no public registration. The dashboard requires the owner secret and issues a signed, HttpOnly, SameSite=Strict session cookie for eight hours. Configure independent random values for `AI_TEAM_OWNER_PASSWORD` and `AI_TEAM_SESSION_SECRET`; configure reverse-proxy rate limiting on the login route. The backend additionally requires its private bearer token.
 
 ## Operational guarantee
 
