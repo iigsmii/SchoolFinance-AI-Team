@@ -125,6 +125,37 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
+    // Idempotent setup endpoint: registers this Worker as the bot webhook.
+    // It can only set the webhook to this fixed Worker URL; it never exposes the bot token.
+    if (request.method === "GET" && url.pathname === "/telegram/setup") {
+      if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
+        return json({ ok: false, error: "Telegram secrets are not configured" }, 503);
+      }
+      const webhookUrl = new URL("/telegram/webhook", request.url).toString();
+      try {
+        const telegramResponse = await fetch(
+          `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              url: webhookUrl,
+              secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+              allowed_updates: ["message"],
+              drop_pending_updates: false,
+            }),
+          },
+        );
+        const result = await telegramResponse.json() as { ok?: boolean; description?: string };
+        if (!telegramResponse.ok || !result.ok) {
+          return json({ ok: false, error: result.description || "Telegram rejected webhook registration" }, 502);
+        }
+        return json({ ok: true, webhook_registered: true, webhook_url: webhookUrl });
+      } catch {
+        return json({ ok: false, error: "Could not reach Telegram Bot API" }, 502);
+      }
+    }
+
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
         ok: true,
