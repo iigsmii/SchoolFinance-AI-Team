@@ -8,6 +8,10 @@ export const runtime = "nodejs";
 const Input = z.object({ prompt: z.string().trim().min(5).max(12000) });
 
 export async function POST(request: Request) {
+  const accessPassword = process.env.TEAM_ACCESS_PASSWORD;
+  if (!accessPassword || request.headers.get("x-team-password") !== accessPassword) {
+    return NextResponse.json({ error: "رمز دسترسی پنل نادرست است یا هنوز در تنظیمات امن سرور تعیین نشده است." }, { status: 401 });
+  }
   const parsed = Input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "متن مسئله باید بین ۵ تا ۱۲۰۰۰ نویسه باشد." }, { status: 400 });
 
