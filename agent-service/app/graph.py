@@ -108,9 +108,12 @@ def _create_chat_model(spec: ModelSpec):
     return ChatOpenAI(model=spec.model, api_key=api_key, base_url=spec.base_url, temperature=0)
 
 
-def configured_roster() -> list[dict[str, str]]:
+def configured_roster() -> list[dict[str, str | bool]]:
     return [
-        {"id": spec.id, "provider": spec.provider, "model": spec.model, "role": spec.role}
+        {
+            "id": spec.id, "provider": spec.provider, "model": spec.model,
+            "role": spec.role, "credential_ready": bool(os.getenv(spec.api_key_env)),
+        }
         for spec in load_model_specs() if spec.enabled
     ]
 
