@@ -549,9 +549,9 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
 
 
   if (text.startsWith("/fix")) {
-    const issue = text.replace(/^\\/fix\\s*/i, "").trim();
+    const issue = text.replace(/^\/fix\s*/i, "").trim();
     if (issue.length < 5) {
-      await sendTelegram(env, chatId, "برای پیشنهاد اصلاح کد، شرح مشکل را بعد از دستور بنویس.\\nنمونه: /fix صفحه تراکنش‌ها هنگام بارگذاری تعداد زیاد رکورد هنگ می‌کند");
+      await sendTelegram(env, chatId, "برای پیشنهاد اصلاح کد، شرح مشکل را بعد از دستور بنویس.\nنمونه: /fix صفحه تراکنش‌ها هنگام بارگذاری تعداد زیاد رکورد هنگ می‌کند");
       return;
     }
     try {
@@ -559,9 +559,9 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
       const snapshot = await readSchoolFinanceSource(env, issue);
       if (!snapshot.files.length) throw new Error("هیچ فایل کد قابل خواندن پیدا نشد");
       const pr = await createFixPullRequest(env, issue, snapshot);
-      await sendTelegram(env, chatId, "پیشنهاد اصلاح در Pull Request پیش‌نویس ساخته شد.\\nشماره: #"+pr.number+"\\nشاخه: "+pr.branch+"\\n"+pr.url+"\\nاین تغییر ادغام یا منتشر نشده؛ نتیجه CI باید بررسی شود.");
+      await sendTelegram(env, chatId, "پیشنهاد اصلاح در Pull Request پیش‌نویس ساخته شد.\nشماره: #"+pr.number+"\nشاخه: "+pr.branch+"\n"+pr.url+"\nاین تغییر ادغام یا منتشر نشده؛ نتیجه CI باید بررسی شود.");
     } catch (error) {
-      await sendTelegram(env, chatId, "ساخت پیشنهاد اصلاح ناموفق بود.\\nعلت: "+(error instanceof Error?error.message:"خطای نامشخص")+"\\nهیچ داده مالی یا Sheet تغییر نکرده است.");
+      await sendTelegram(env, chatId, "ساخت پیشنهاد اصلاح ناموفق بود.\nعلت: "+(error instanceof Error?error.message:"خطای نامشخص")+"\nهیچ داده مالی یا Sheet تغییر نکرده است.");
     }
     return;
   }
