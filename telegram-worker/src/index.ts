@@ -272,7 +272,7 @@ async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch
     const score = words.reduce((n,w) => n + (path.includes(w) ? 5 : 0), 0) +
       (/(mainactivity|transaction|expense|student|salary|payroll|bank|sync|api|service|repository|sheet|appscript|code\.gs)/i.test(path) ? 2 : 0);
     return {entry,score};
-  }).sort((a,b) => b.score-a.score || a.entry.path.localeCompare(b.entry.path));
+  }).sort((a: {entry:any;score:number}, b: {entry:any;score:number}) => b.score-a.score || a.entry.path.localeCompare(b.entry.path));
   const selected = scored.slice(0, 10);
   const files:Array<{path:string;content:string}> = [];
   let used = 0;
