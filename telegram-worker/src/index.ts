@@ -312,8 +312,27 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
       "اتاق عملیات هوش مصنوعی آماده است.\n\n" +
       "پیام متنی بفرست تا چهار مرحله بررسی انجام شود.\n" +
       "/test-gemini — آزمایش یک درخواست کوچک به Gemini\n" +
+      "/test-cloudflare — آزمایش مستقل Workers AI\n" +
       "/audit — ممیزی فقط‌خواندنی بانکی (پس از اتصال Google Sheets)\n\n" +
       "در این نسخه چهار نقش با یک مدل میزبانی‌شده روی Cloudflare اجرا می‌شوند؛ دسترسی فقط برای مالک است و ربات در گروه‌ها پاسخ نمی‌دهد.");
+    return;
+  }
+
+  if (text === "/test-cloudflare") {
+    try {
+      const result = await askAgent(env, "cloudflare_connection_test",
+        "You are performing a minimal connectivity test. Reply with exactly: اتصال Cloudflare Workers AI برقرار است",
+        "فقط عبارت «اتصال Cloudflare Workers AI برقرار است» را بنویس.", 40, "cloudflare");
+      await sendTelegram(env, chatId,
+        "آزمایش Cloudflare Workers AI موفق بود.\\nارائه‌دهنده: " + result.provider + "\\nمدل: " + MODEL + "\\nپاسخ: " + result.text);
+    } catch (error) {
+      const failure = error instanceof ReviewFailure ? error : null;
+      await sendTelegram(env, chatId,
+        "آزمایش Cloudflare Workers AI ناموفق بود.\\nمرحله: " + (failure?.stage || "cloudflare_connection_test") +
+        "\\nعلت: " + (failure?.category || "internal_error") +
+        "\\nشناسه پیگیری: " + (failure?.diagnosticId || "ثبت نشده") +
+        "\\nهیچ Billing یا پرداختی فعال نشده است.");
+    }
     return;
   }
 
