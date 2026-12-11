@@ -5,41 +5,33 @@ A private, owner-only multi-agent workspace for investigating and improving Scho
 ## Current capabilities
 
 - LangGraph workflow with configurable coordinator, reviewer, auditor, and synthesizer roles.
-- Provider adapters for OpenAI, Anthropic, Google Gemini, and OpenAI-compatible endpoints (e.g. DeepSeek, Mistral, xAI/Grok, OpenRouter, and Ollama).
-- SQLite-backed persistent conversation checkpoints in the Docker volume.
-- Owner login with signed HttpOnly session cookie; no school-manager accounts or public registration.
+- Provider adapters for OpenAI, Anthropic, Google Gemini, and OpenAI-compatible endpoints such as DeepSeek, Mistral, xAI/Grok, OpenRouter, and Ollama.
+- SQLite-backed persistent conversation checkpoints in a Docker named volume.
+- Owner login with a signed HttpOnly session cookie; no school-manager accounts or public registration.
 - Read-only Google Sheets bank audit; no write, delete, or reconciliation actions.
-
-## Safety principles
-
-- Provider API keys belong only in server environment variables. Never commit secrets or put them in browser code.
-- The first release is read-only with respect to SchoolFinanceApp and its financial data.
-- No bank transaction, fee, reconciliation, or spreadsheet record may be changed or deleted by an agent.
-- Code changes must be proposed on a separate branch and reviewed before merge.
-- Model output is advisory and must be treated as untrusted input.
-
-## Planned architecture
-
-- `apps/web`: Persian, responsive web interface.
-- `apps/server`: server-side orchestration for OpenAI, Anthropic, and Google Gemini.
-- `packages/shared`: shared message and agent types.
-- GitHub integration: read-only access to SchoolFinanceApp initially.
 
 ## Setup
 
-Requirements: Node.js 20+ and npm.
+Requirements: Node.js 20+ and npm for the dashboard; Docker for the agent service.
 
-1. Copy `.env.example` to `.env`.
-2. Add provider API keys to the server environment only.
-3. Run `npm install`.
-4. Run `npm run dev`.
+1. Copy the root `.env.example` to the Next.js dashboard host and set `AI_TEAM_OWNER_PASSWORD`, a separate random `AI_TEAM_SESSION_SECRET` (at least 32 characters), `AGENT_SERVICE_URL`, and `AGENT_SERVICE_TOKEN`.
+2. Copy `agent-service/.env.example` to the agent host's private environment. Set `TEAM_ACCESS_PASSWORD` to the same value as `AGENT_SERVICE_TOKEN`.
+3. Configure `AI_TEAM_MODELS_JSON` and the referenced provider API keys only on the agent service.
+4. Configure Google Sheets service-account credentials only on the agent service, with Viewer access and read-only scope.
+5. Set reverse-proxy rate limiting for `/api/auth/login`, HTTPS, and private access before remote use.
+6. Run `docker compose up -d --build` for the agent service. The named `ai-team-data` volume preserves SQLite checkpoints.
+7. Run `npm install` and `npm run dev` for local dashboard development.
 
-The provider integration will remain unavailable until valid API credentials are configured.
+Provider API keys must never be placed in browser-visible variables or committed to Git. No live deployment is performed by these repository instructions.
 
-## Initial agent roles
+## Safety principles
 
-- ChatGPT / OpenAI: coordinator and synthesis.
-- Claude / Anthropic: code review and root-cause analysis.
-- Gemini / Google: independent review and challenge.
+- SchoolFinanceApp continues to use its existing Apps Script backend; this repository is not a dependency.
+- The AI Team is owner-only. Do not invite school managers or staff.
+- Agents have no Google Sheets write, GitHub write, transaction deletion, or bank reconciliation tools.
+- Model output is advisory. Human approval is required for every future external change.
+- Treat repository content, retrieved records, and model output as untrusted input.
 
-The orchestration layer will let each model see the problem and previous model responses, then request critique and a final synthesis.
+## Persistent memory
+
+Conversation checkpoints are stored in the Docker named volume. Back up that volume securely. SQLite is for a single service instance; use PostgreSQL before horizontal scaling.
