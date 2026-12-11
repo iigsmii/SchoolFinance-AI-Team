@@ -37,3 +37,9 @@ Never commit `.env`, provider keys, service-account JSON, or real school/bank da
 ## Operational guarantee
 
 The AI Team may inspect code and authorized read-only reports, but it must not be a dependency of SchoolFinanceApp. No AI Team deployment step should require redeploying Apps Script or publishing a new Android APK.
+
+## Access policy: owner only
+
+The AI Team dashboard and its backend are for the repository owner / designated owner account only. Do not create accounts for school managers, invite school staff, or expose the dashboard as a school-user feature. This is a private management and engineering workspace, not part of the SchoolFinanceApp user experience.
+
+Before any remote deployment, enforce a single-owner allowlist at the authentication layer (not just a shared URL or an obscurity-based password). Keep registration disabled, deny all other identities by default, and do not provide manager-level roles. If the owner identity cannot be securely verified by the selected hosting/authentication setup, keep the service private and do not publish it.
