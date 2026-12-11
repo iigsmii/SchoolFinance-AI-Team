@@ -44,4 +44,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: npx --yes wrangler@4 deploy --dry-run --config telegram-worker/wrangler.toml
+      - run: npx --yes wrangler@4 deploy --dry-run --outdir ./telegram-worker/build --config telegram-worker/wrangler.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-worker-bundle
+          path: telegram-worker/build/index.js
+          if-no-files-found: error
