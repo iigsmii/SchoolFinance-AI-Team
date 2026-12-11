@@ -14,6 +14,7 @@ app = FastAPI(title="SchoolFinance AI Team", version="0.4.0")
 _graph = None
 _db_connection = None
 _graph_lock = threading.Lock()
+_invoke_lock = threading.Lock()
 
 
 class ReviewRequest(BaseModel):
@@ -34,6 +35,7 @@ def agent_graph():
     if _graph is None:
         with _graph_lock:
             if _graph is None:
+                os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
                 from langgraph.checkpoint.sqlite import SqliteSaver
                 db_path = os.getenv("PERSISTENCE_DB_PATH", "/data/checkpoints.sqlite")
                 os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
@@ -50,7 +52,7 @@ def health():
         roster = configured_roster()
         return {
             "ok": True, "service": "langgraph-agent-runtime", "version": "0.4.0",
-            "configured_models": roster, "persistent_checkpointing": True,
+            "configured_models": roster, "ready_roles": sum(1 for item in roster if item["credential_ready"]), "persistent_checkpointing": True,
         }
     except Exception:
         return {
@@ -64,10 +66,11 @@ def review(body: ReviewRequest, authorization: str | None = Header(default=None)
     require_auth(authorization)
     thread_id = body.conversation_id or str(uuid.uuid4())
     try:
-        result = agent_graph().invoke(
-            {"prompt": body.prompt},
-            config={"configurable": {"thread_id": thread_id}},
-        )
+        with _invoke_lock:
+            result = agent_graph().invoke(
+                {"prompt": body.prompt},
+                config={"configurable": {"thread_id": thread_id}},
+            )
         roster = configured_roster()
         labels = {entry["role"]: entry["id"] for entry in roster}
         return {
@@ -106,10 +109,11 @@ def bank_fee_audit(authorization: str | None = Header(default=None)):
         + json.dumps(report, ensure_ascii=False, default=str)
     )
     try:
-        team = agent_graph().invoke(
-            {"prompt": prompt},
-            config={"configurable": {"thread_id": "bank-fee-audit"}},
-        )
+        with _invoke_lock:
+            team = agent_graph().invoke(
+                {"prompt": prompt},
+                config={"configurable": {"thread_id": str(uuid.uuid4())}},
+            )
         roster = configured_roster()
         labels = {entry["role"]: entry["id"] for entry in roster}
     except Exception as exc:
