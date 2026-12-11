@@ -332,11 +332,11 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
       }));
     }
     const detail = failure
-      ? `مرحله: ${failure.stage}\\nعلت: ${failure.category}\\nشناسه پیگیری: ${failure.diagnosticId}`
+      ? `مرحله: ${failure.stage}\nعلت: ${failure.category}\nشناسه پیگیری: ${failure.diagnosticId}`
       : "مرحله نامشخص؛ جزئیات در لاگ Worker ثبت شد.";
     await sendTelegram(env, chatId,
-      "اجرای بررسی هوش مصنوعی ناموفق بود.\\n" + detail +
-      "\\nهیچ تغییری در داده‌های مالی انجام نشده است.");
+      "اجرای بررسی هوش مصنوعی ناموفق بود.\n" + detail +
+      "\nهیچ تغییری در داده‌های مالی انجام نشده است.");
   }
 }
 
