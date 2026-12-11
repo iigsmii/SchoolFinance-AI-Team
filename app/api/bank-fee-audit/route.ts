@@ -1,14 +1,14 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { isOwnerAuthenticated } from "@/lib/owner-auth";
 
 export const runtime = "nodejs";
 
-export async function POST(request: Request) {
-  const ownerPassword = process.env.AI_TEAM_OWNER_PASSWORD;
-  if (!ownerPassword) {
+export async function POST(request: NextRequest) {
+  if (!process.env.AI_TEAM_OWNER_PASSWORD || !process.env.AI_TEAM_SESSION_SECRET) {
     return NextResponse.json({ error: "احراز هویت مالک روی سرور پیکربندی نشده است." }, { status: 503 });
   }
-  if (request.headers.get("x-owner-access-key") !== ownerPassword) {
-    return NextResponse.json({ error: "دسترسی غیرمجاز است." }, { status: 401 });
+  if (!isOwnerAuthenticated(request)) {
+    return NextResponse.json({ error: "نشست مالک معتبر نیست؛ دوباره وارد شوید." }, { status: 401 });
   }
 
   const serviceUrl = process.env.AGENT_SERVICE_URL;
