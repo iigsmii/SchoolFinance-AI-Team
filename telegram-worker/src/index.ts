@@ -324,14 +324,14 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
         "You are performing a minimal connectivity test. Reply with exactly: اتصال Cloudflare Workers AI برقرار است",
         "فقط عبارت «اتصال Cloudflare Workers AI برقرار است» را بنویس.", 40, "cloudflare");
       await sendTelegram(env, chatId,
-        "آزمایش Cloudflare Workers AI موفق بود.\\nارائه‌دهنده: " + result.provider + "\\nمدل: " + MODEL + "\\nپاسخ: " + result.text);
+        "آزمایش Cloudflare Workers AI موفق بود.\nارائه‌دهنده: " + result.provider + "\nمدل: " + MODEL + "\nپاسخ: " + result.text);
     } catch (error) {
       const failure = error instanceof ReviewFailure ? error : null;
       await sendTelegram(env, chatId,
-        "آزمایش Cloudflare Workers AI ناموفق بود.\\nمرحله: " + (failure?.stage || "cloudflare_connection_test") +
-        "\\nعلت: " + (failure?.category || "internal_error") +
-        "\\nشناسه پیگیری: " + (failure?.diagnosticId || "ثبت نشده") +
-        "\\nهیچ Billing یا پرداختی فعال نشده است.");
+        "آزمایش Cloudflare Workers AI ناموفق بود.\nمرحله: " + (failure?.stage || "cloudflare_connection_test") +
+        "\nعلت: " + (failure?.category || "internal_error") +
+        "\nشناسه پیگیری: " + (failure?.diagnosticId || "ثبت نشده") +
+        "\nهیچ Billing یا پرداختی فعال نشده است.");
     }
     return;
   }
