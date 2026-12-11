@@ -132,17 +132,25 @@ function responseText(value: unknown): string {
   if (typeof item.text === "string") return item.text;
   const parts=item.candidates?.[0]?.content?.parts;
   if(Array.isArray(parts)){const extracted=parts.map(p=>typeof p.text==="string"?p.text:"").join("\n").trim();if(extracted)return extracted;}
-  const content = item.choices?.[0]?.message?.content;
-  if (typeof content === "string") return content;
+  const choice = item.choices?.[0] as {
+    text?: unknown;
+    message?: { content?: unknown; output_text?: unknown; refusal?: unknown };
+  } | undefined;
+  const content = choice?.message?.content;
+  if (typeof content === "string" && content.trim()) return content;
   if (Array.isArray(content)) {
-    return content.map(part => {
+    const extracted = content.map(part => {
       if (part && typeof part === "object" && "text" in part &&
           typeof (part as { text?: unknown }).text === "string") {
         return (part as { text: string }).text;
       }
       return "";
-    }).join("\n");
+    }).join("\n").trim();
+    if (extracted) return extracted;
   }
+  if (typeof choice?.message?.output_text === "string") return choice.message.output_text;
+  if (typeof choice?.text === "string") return choice.text;
+  if (typeof choice?.message?.refusal === "string") return choice.message.refusal;
   return "";
 }
 
@@ -168,8 +176,20 @@ async function askAgent(env: Env, stage: string, roleInstruction: string, prompt
   const answer=responseText(raw).trim();
   if(!answer){
     const diagnosticId=crypto.randomUUID();
-    const shape=raw&&typeof raw==="object"?Object.keys(raw as Record<string,unknown>).slice(0,20):[raw===null?"null":typeof raw];
-    console.error("[ai-provider] empty_response",JSON.stringify({diagnosticId,stage,provider,model,category:"empty_response",responseShape:shape,elapsedMs:Date.now()-startedAt}));
+    const obj=raw&&typeof raw==="object"?raw as Record<string,unknown>:null;
+    const first=obj&&Array.isArray(obj.choices)?obj.choices[0] as Record<string,unknown>|undefined:undefined;
+    const message=first?.message&&typeof first.message==="object"?first.message as Record<string,unknown>:undefined;
+    const content=message?.content;
+    const safeShape={
+      responseKeys:obj?Object.keys(obj).slice(0,20):[raw===null?"null":typeof raw],
+      choiceKeys:first?Object.keys(first).slice(0,20):[],
+      messageKeys:message?Object.keys(message).slice(0,20):[],
+      contentType:Array.isArray(content)?"array":content===null?"null":typeof content,
+      contentPartTypes:Array.isArray(content)?content.slice(0,5).map(p=>p&&typeof p==="object"?Object.keys(p as object).slice(0,8):typeof p):[],
+      finishReason:first?.finish_reason??null,
+      completionTokens:(obj?.usage as Record<string,unknown>|undefined)?.completion_tokens??null
+    };
+    console.error("[ai-provider] empty_response",JSON.stringify({diagnosticId,stage,provider,model,category:"empty_response",...safeShape,elapsedMs:Date.now()-startedAt}));
     throw new ReviewFailure(stage,diagnosticId,"empty_response");
   }
   console.log("[ai-provider] inference_success",JSON.stringify({stage,provider,model,elapsedMs:Date.now()-startedAt,responseChars:answer.length}));
