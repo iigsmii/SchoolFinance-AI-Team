@@ -17,6 +17,7 @@ interface Env {
   AGENT_SERVICE_TOKEN?: string;
   GEMINI_API_KEY?: string;
   OPENAI_API_KEY?: string;
+  OPENAI_API_ENABLED?: string;
 }
 
 interface TelegramUpdate {
@@ -68,7 +69,8 @@ const OPENAI_MODEL = "gpt-6.2-sol";
 type Provider = "cloudflare" | "gemini" | "openai";
 function providerFor(env: Env, requested: Provider): Provider {
   if (requested === "gemini" && !env.GEMINI_API_KEY) return "cloudflare";
-  if (requested === "openai" && !env.OPENAI_API_KEY) return "cloudflare";
+  // OpenAI API is paid: require an explicit opt-in flag as well as the secret.
+  if (requested === "openai" && (!env.OPENAI_API_KEY || env.OPENAI_API_ENABLED !== "true")) return "cloudflare";
   return requested;
 }
 function providerModel(provider: Provider): string {
