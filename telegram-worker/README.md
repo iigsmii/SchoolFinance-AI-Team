@@ -16,11 +16,13 @@ Never put any of these values in Git or send them in chat. The model provider ke
 
 ## Deploy
 
-From this directory:
+From the repository root (the Cloudflare Git integration uses this command):
 
 ```sh
-npx wrangler deploy
+npx --yes wrangler@4 deploy --config telegram-worker/wrangler.toml
 ```
+
+The same command can be run locally from the repository root.
 
 The webhook URL is:
 
