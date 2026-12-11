@@ -157,6 +157,7 @@ function responseText(value: unknown): string {
 async function askAgent(env: Env, stage: string, roleInstruction: string, prompt: string,
   maxTokens=650, requestedProvider: Provider="cloudflare"): Promise<{text:string;provider:string}> {
   const startedAt=Date.now(), provider=providerFor(env,requestedProvider), model=providerModel(provider);
+  let actualProvider=provider;
   const messages=[
     {role:"system" as const,content:SAFETY+" "+roleInstruction},
     {role:"user" as const,content:prompt},
@@ -167,11 +168,24 @@ async function askAgent(env: Env, stage: string, roleInstruction: string, prompt
       ? await env.AI.run(MODEL,{messages,max_tokens:maxTokens,temperature:0.2})
       : await callExternalProvider(provider,env,messages,maxTokens);
   } catch(error) {
-    const diagnosticId=crypto.randomUUID(), fields=safeErrorFields(error);
-    const category=(error as {category?:string})?.category ||
-      (fields.status===429||fields.code==="429"?"rate_limited":fields.status===401||fields.status===403?"authorization":"inference_error");
-    console.error("[ai-provider] inference_failure",JSON.stringify({diagnosticId,stage,provider,model,category,...fields,elapsedMs:Date.now()-startedAt}));
-    throw new ReviewFailure(stage,diagnosticId,category);
+    const fields=safeErrorFields(error);
+    if(provider==="gemini" && (fields.status??0)>=500) {
+      actualProvider="cloudflare";
+      console.warn("[ai-provider] provider_fallback",JSON.stringify({stage,from:provider,to:actualProvider,model,reason:"upstream_5xx"}));
+      try {
+        raw=await env.AI.run(MODEL,{messages,max_tokens:maxTokens,temperature:0.2});
+      } catch(fallbackError) {
+        const diagnosticId=crypto.randomUUID(), fallbackFields=safeErrorFields(fallbackError);
+        console.error("[ai-provider] fallback_failure",JSON.stringify({diagnosticId,stage,provider:actualProvider,model:MODEL,...fallbackFields,elapsedMs:Date.now()-startedAt}));
+        throw new ReviewFailure(stage,diagnosticId,"fallback_failed");
+      }
+    } else {
+      const diagnosticId=crypto.randomUUID();
+      const category=(error as {category?:string})?.category ||
+        (fields.status===429||fields.code==="429"?"rate_limited":fields.status===401||fields.status===403?"authorization":"inference_error");
+      console.error("[ai-provider] inference_failure",JSON.stringify({diagnosticId,stage,provider,model,category,...fields,elapsedMs:Date.now()-startedAt}));
+      throw new ReviewFailure(stage,diagnosticId,category);
+    }
   }
   const answer=responseText(raw).trim();
   if(!answer){
@@ -189,11 +203,11 @@ async function askAgent(env: Env, stage: string, roleInstruction: string, prompt
       finishReason:first?.finish_reason??null,
       completionTokens:(obj?.usage as Record<string,unknown>|undefined)?.completion_tokens??null
     };
-    console.error("[ai-provider] empty_response",JSON.stringify({diagnosticId,stage,provider,model,category:"empty_response",...safeShape,elapsedMs:Date.now()-startedAt}));
+    console.error("[ai-provider] empty_response",JSON.stringify({diagnosticId,stage,provider:actualProvider,model:providerModel(actualProvider),category:"empty_response",...safeShape,elapsedMs:Date.now()-startedAt}));
     throw new ReviewFailure(stage,diagnosticId,"empty_response");
   }
-  console.log("[ai-provider] inference_success",JSON.stringify({stage,provider,model,elapsedMs:Date.now()-startedAt,responseChars:answer.length}));
-  return {text:answer,provider};
+  console.log("[ai-provider] inference_success",JSON.stringify({stage,provider:actualProvider,model:providerModel(actualProvider),elapsedMs:Date.now()-startedAt,responseChars:answer.length}));
+  return {text:answer,provider:actualProvider};
 }
 async function runReview(env: Env, prompt: string): Promise<ReviewResult[]> {
   const coordinator=await askAgent(env,"coordinator",
