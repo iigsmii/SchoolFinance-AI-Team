@@ -313,12 +313,12 @@ function base64Utf8(value: string): string {
 async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:string;files:Array<{path:string;content:string;sha:string}>}): Promise<{url:string;number:number;branch:string}> {
   const sourceContext = formatRepositoryContext({...snapshot,branch:"main",truncated:false});
   const generated = await askAgent(env,"code_patch",
-    "You are a conservative senior engineer. Return ONLY valid JSON: {\\"title\\":string,\\"summary\\":string,\\"files\\":[{\\"path\\":string,\\"content\\":string}]}. Return complete replacement contents, not diffs. Change at most one existing implementation file and optionally one test file. Add or update tests when possible. Only choose paths from the supplied source files, or a new test path under src/ ending .test.ts/.test.tsx/.spec.ts/.spec.tsx. Do not edit configuration, credentials, deployment, data, or financial records. If evidence is insufficient, return files: [].",
+    "You are a conservative senior engineer. Return only a JSON object with keys title, summary, files; files is an array of objects with path and content. Return complete replacement contents, not diffs. Change at most one existing implementation file and optionally one test file. Add or update tests when possible. Only choose paths from the supplied source files, or a new test path under src/ ending .test.ts/.test.tsx/.spec.ts/.spec.tsx. Do not edit configuration, credentials, deployment, data, or financial records. If evidence is insufficient, return an empty files array.",
     "مشکل گزارش‌شده:\\n"+issue+"\\n\\n"+sourceContext+"\\n\\nفقط JSON معتبر برگردان. هر تغییر باید حداقلی و همراه با تست رگرسیون باشد. هیچ عملیات روی داده زنده یا Google Sheets انجام نده.",
     6500,"cloudflare");
   let parsed:any;
   try {
-    const raw=generated.text.replace(/^\\s*\`\`\`(?:json)?\\s*/i,"").replace(/\\s*\`\`\`$/,"").trim();
+    const raw=generated.text.replace(/^\s*```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();
     parsed=JSON.parse(raw);
   } catch { throw new Error("مدل خروجی JSON معتبر برای اصلاح کد تولید نکرد"); }
   if (!parsed || typeof parsed.title!=="string" || typeof parsed.summary!=="string" || !Array.isArray(parsed.files) || parsed.files.length<1 || parsed.files.length>2) {
@@ -331,7 +331,7 @@ async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:stri
       throw new Error("محتوای فایل پیشنهادی خارج از محدودیت امن است");
     }
     const existing=allowed.get(item.path);
-    const isNewTest=/^src\\/.+\\.(test|spec)\\.(ts|tsx)$/i.test(item.path);
+    const isNewTest=item.path.startsWith("src/") && /\.(test|spec)\.(ts|tsx)$/i.test(item.path);
     if ((!existing && !isNewTest) || !SOURCE_EXTENSIONS.has(sourceExtension(item.path)) || EXCLUDED_PATH.test(item.path)) {
       throw new Error("مدل تلاش کرد فایلی خارج از محدوده مجاز را تغییر دهد: "+item.path);
     }
