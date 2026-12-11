@@ -274,18 +274,24 @@ async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch
     {pattern:/همگام|سینک|sync|سرور/,paths:["googleSheets","idb","outbox","AppContext"]},
     {pattern:/گزارش|مدرسه|فیلتر/,paths:["ReportScreen","AppContext","types","SchoolSelect"]},
   ];
-  const hintPaths = hints.filter(h => h.pattern.test(issue)).flatMap(h => h.paths);
+  const hintPaths = hints.filter(h => h.pattern.test(issue)).flatMap(h => h.paths.map(p => p.toLowerCase()));
   const candidates = entries.filter((entry:any) =>
     entry.type === "blob" && typeof entry.path === "string" &&
+    (entry.path.startsWith("src/") || entry.path === "SchoolFinanceApp_GoogleAppsScript_FINAL.gs") &&
     SOURCE_EXTENSIONS.has(sourceExtension(entry.path)) && !EXCLUDED_PATH.test(entry.path)
   );
   const scored = candidates.map((entry:any) => {
     const path = entry.path.toLowerCase();
-    const score = words.reduce((n,w) => n + (path.includes(w) ? 5 : 0), 0) +
-      (/(mainactivity|transaction|expense|student|salary|payroll|bank|sync|api|service|repository|sheet|appscript|code\.gs)/i.test(path) ? 2 : 0);
+    const hintScore = hintPaths.reduce((n,h) => n + (path.includes(h) ? 10 : 0), 0);
+    const wordScore = words.reduce((n,w) => n + (path.includes(w) ? 5 : 0), 0);
+    const score = hintScore + wordScore +
+      (/(mainactivity|transaction|expense|student|salary|payroll|bank|sync|api|service|repository|sheet|appscript|code\\.gs)/i.test(path) ? 2 : 0);
     return {entry,score};
   }).sort((a: {entry:any;score:number}, b: {entry:any;score:number}) => b.score-a.score || a.entry.path.localeCompare(b.entry.path));
-  const selected = scored.slice(0, 16);
+  if (hintPaths.length && !scored.some(item => item.score >= 10)) {
+    throw new Error("فایل مرتبط با موضوع در مسیرهای شناخته‌شده پیدا نشد؛ برای جلوگیری از بررسی یا اصلاح فایل نامرتبط، عملیات متوقف شد");
+  }
+  const selected = scored.filter(item => item.score > 0).slice(0, 16);
   const files:Array<{path:string;content:string;sha:string;complete:boolean}> = [];
   let used = 0;
   for (const item of selected) {
