@@ -1,3 +1,5 @@
+import * as XLSX from "xlsx";
+
 interface AiBinding {
   run(
     model: string,
@@ -27,6 +29,8 @@ interface TelegramUpdate {
     chat: { id: number; type: string };
     from?: { id: number };
     text?: string;
+    document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+    caption?: string;
   };
 }
 
@@ -346,7 +350,7 @@ export default {
     }
 
     const message = update.message;
-    if (!message || message.chat.type !== "private" || !message.from || !message.text) {
+    if (!message || message.chat.type !== "private" || !message.from || (!message.text && !message.document)) {
       return json({ ok: true });
     }
     // Fail closed: only the configured numeric owner ID in a private chat is accepted.
@@ -355,13 +359,25 @@ export default {
       return json({ ok: true });
     }
 
-    ctx.waitUntil(processMessage(message.text.trim(), String(message.chat.id), env));
+    ctx.waitUntil(processMessage(message.text?.trim() || message.caption?.trim() || "", String(message.chat.id), env, message.document));
     return json({ ok: true });
   },
 };
 
-async function processMessage(text: string, chatId: string, env: Env): Promise<void> {
-  if (!text) return;
+async function processMessage(text: string, chatId: string, env: Env, document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number }): Promise<void> {
+  if (!text && !document) return;
+  let requestText = text;
+  if (document) {
+    try {
+      const extracted = await extractTelegramSpreadsheet(env, document);
+      requestText = (text ? text + "\n\n" : "") + extracted;
+      await sendTelegram(env, chatId, "فایل دریافت و خوانده شد؛ شیت‌ها و ردیف‌های قابل‌خواندن استخراج شدند. در حال بررسی محتوا هستم.");
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "خطای نامشخص";
+      await sendTelegram(env, chatId, "نتوانستم فایل را بخوانم: " + reason + "\nلطفاً فایل XLSX یا XLS یا CSV را ارسال کن.");
+      return;
+    }
+  }
   if (text === "/start" || text === "/help") {
     await sendTelegram(env, chatId,
       "اتاق عملیات هوش مصنوعی آماده است.\n\n" +
@@ -420,7 +436,7 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
   }
 
   try {
-    const results = await runReview(env, text);
+    const results = await runReview(env, requestText);
     const output = results.map(item => `【${item.role}】\n${item.text}`).join("\n\n");
     await sendTelegram(env, chatId, output);
   } catch (error) {
@@ -442,6 +458,53 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
       "اجرای بررسی هوش مصنوعی ناموفق بود.\n" + detail +
       "\nهیچ تغییری در داده‌های مالی انجام نشده است.");
   }
+}
+
+
+async function extractTelegramSpreadsheet(
+  env: Env,
+  document: { file_id: string; file_name?: string; mime_type?: string; file_size?: number },
+): Promise<string> {
+  const name = document.file_name || "uploaded-file";
+  const extension = name.toLowerCase().split(".").pop();
+  if (!["xlsx", "xls", "csv"].includes(extension || "")) {
+    throw new Error("فرمت پشتیبانی‌شده نیست؛ فقط XLSX، XLS و CSV قابل‌خواندن هستند.");
+  }
+  if (document.file_size && document.file_size > 15 * 1024 * 1024) {
+    throw new Error("حجم فایل بیشتر از ۱۵ مگابایت است.");
+  }
+  const metadataResponse = await fetch(
+    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(document.file_id)}`,
+  );
+  const metadata = await metadataResponse.json() as { ok?: boolean; result?: { file_path?: string; file_size?: number } };
+  if (!metadataResponse.ok || !metadata.ok || !metadata.result?.file_path) {
+    throw new Error("دریافت مسیر فایل از تلگرام ناموفق بود.");
+  }
+  if ((metadata.result.file_size || 0) > 15 * 1024 * 1024) {
+    throw new Error("حجم فایل بیشتر از ۱۵ مگابایت است.");
+  }
+  const fileResponse = await fetch(
+    `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${metadata.result.file_path}`,
+  );
+  if (!fileResponse.ok) throw new Error("دانلود فایل از تلگرام ناموفق بود.");
+  const bytes = await fileResponse.arrayBuffer();
+  if (bytes.byteLength > 15 * 1024 * 1024) throw new Error("حجم فایل بیشتر از ۱۵ مگابایت است.");
+  const workbook = XLSX.read(bytes, { type: "array", cellDates: true });
+  if (!workbook.SheetNames.length) throw new Error("هیچ برگه‌ای در فایل پیدا نشد.");
+  const sections: string[] = [];
+  for (const sheetName of workbook.SheetNames.slice(0, 8)) {
+    const sheet = workbook.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "" });
+    if (!rows.length) continue;
+    const clipped = rows.slice(0, 1001).map(row => row.slice(0, 40));
+    sections.push("برگه: " + sheetName + "\nتعداد ردیف استخراج‌شده: " + clipped.length + "\n" + JSON.stringify(clipped));
+  }
+  if (!sections.length) throw new Error("برگه‌ها خالی هستند یا داده قابل‌خواندن ندارند.");
+  const content = sections.join("\n\n");
+  if (content.length > 70000) {
+    throw new Error("محتوای فایل برای یک درخواست بیش از حد بزرگ است؛ لطفاً فایل را کوچک‌تر یا برگه موردنظر را جداگانه ارسال کن.");
+  }
+  return "محتوای استخراج‌شده از فایل اکسل «" + name + "»؛ این داده‌ها را واقعاً بررسی کن و اگر چیزی در فایل نیست، حدس نزن:\n\n" + content;
 }
 
 async function sendTelegram(env: Env, chatId: string, text: string): Promise<void> {
