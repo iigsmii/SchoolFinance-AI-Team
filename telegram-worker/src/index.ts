@@ -342,7 +342,7 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
     try {
       const result = await askAgent(env, "cloudflare_connection_test",
         "You are performing a minimal connectivity test. Reply with exactly: اتصال Cloudflare Workers AI برقرار است",
-        "فقط عبارت «اتصال Cloudflare Workers AI برقرار است» را بنویس.", 40, "cloudflare");
+        "فقط عبارت «اتصال Cloudflare Workers AI برقرار است» را بنویس.", 256, "cloudflare");
       await sendTelegram(env, chatId,
         "آزمایش Cloudflare Workers AI موفق بود.\nارائه‌دهنده: " + result.provider + "\nمدل: " + MODEL + "\nپاسخ: " + result.text);
     } catch (error) {
