@@ -241,7 +241,7 @@ export default {
         service: "schoolfinance-ai-telegram",
         mode: "workers-ai",
         ai_binding: Boolean(env.AI),
-        providers: { cloudflare: Boolean(env.AI), gemini: Boolean(env.GEMINI_API_KEY), openai: Boolean(env.OPENAI_API_KEY) },
+        providers: { cloudflare: Boolean(env.AI), gemini: Boolean(env.GEMINI_API_KEY), openai: Boolean(env.OPENAI_API_KEY && env.OPENAI_API_ENABLED === "true") },
       });
     }
 
