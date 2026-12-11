@@ -332,15 +332,25 @@ async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:stri
   }
   const allowed=new Map(snapshot.files.map(file=>[file.path,file]));
   const changes:Array<{path:string;content:string;sha?:string}>=[];
+  let implementationCount=0;
+  let testCount=0;
   for (const item of parsed.files) {
     if (!item || typeof item.path!=="string" || typeof item.content!=="string" || !item.content.trim() || item.content.length>42000) {
       throw new Error("محتوای فایل پیشنهادی خارج از محدودیت امن است");
     }
+    const segments=item.path.split("/");
+    if (item.path.startsWith("/") || segments.some(segment => !segment || segment==="." || segment==="..") || item.path.includes("\\\\")) {
+      throw new Error("مسیر فایل پیشنهادی معتبر نیست");
+    }
     const existing=allowed.get(item.path);
-    const isNewTest=item.path.startsWith("src/") && /\.(test|spec)\.(ts|tsx)$/i.test(item.path);
+    const isTest=/\\.(test|spec)\\.(ts|tsx)$/i.test(item.path);
+    const isNewTest=item.path.startsWith("src/") && isTest;
     if ((!existing && !isNewTest) || !SOURCE_EXTENSIONS.has(sourceExtension(item.path)) || EXCLUDED_PATH.test(item.path)) {
       throw new Error("مدل تلاش کرد فایلی خارج از محدوده مجاز را تغییر دهد: "+item.path);
     }
+    if (isTest) testCount++;
+    else implementationCount++;
+    if (implementationCount>1 || testCount>1) throw new Error("در هر اصلاح فقط یک فایل اجرایی و حداکثر یک فایل تست مجاز است");
     if (existing && (!existing.sha || !existing.complete)) throw new Error("فایل انتخاب‌شده کامل دریافت نشده و برای جلوگیری از حذف ناخواسته تغییر آن مجاز نیست: "+item.path);
     changes.push({path:item.path,content:item.content,...(existing?{sha:existing.sha}:{})});
   }
