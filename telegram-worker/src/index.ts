@@ -643,7 +643,6 @@ function splitMessage(value: string, limit: number): string[] {
   if (remaining) chunks.push(remaining);
   return chunks;
 }
- {branch:string;sha:string;files:Array<{path:string;content:string;sha:string}>;truncated:boolean}): string {
   return [
     "منبع کد واقعی: مخزن " + SCHOOL_REPO,
     "شاخه: " + snapshot.branch + " | commit: " + snapshot.sha,
