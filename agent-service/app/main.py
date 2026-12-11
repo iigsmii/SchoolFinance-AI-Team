@@ -1,16 +1,24 @@
+import json
 import os
+import sqlite3
+import threading
+import uuid
+
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from .graph import build_graph
+from .graph import build_graph, configured_roster
 from .bank_fee_audit import audit_rows, fetch_sheet_values
 
-app = FastAPI(title="SchoolFinance AI Team", version="0.3.0")
+app = FastAPI(title="SchoolFinance AI Team", version="0.4.0")
 _graph = None
+_db_connection = None
+_graph_lock = threading.Lock()
 
 
 class ReviewRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=12000)
+    conversation_id: str | None = Field(default=None, min_length=8, max_length=80)
 
 
 def require_auth(authorization: str | None):
@@ -22,36 +30,59 @@ def require_auth(authorization: str | None):
 
 
 def agent_graph():
-    global _graph
+    global _graph, _db_connection
     if _graph is None:
-        _graph = build_graph()
+        with _graph_lock:
+            if _graph is None:
+                from langgraph.checkpoint.sqlite import SqliteSaver
+                db_path = os.getenv("PERSISTENCE_DB_PATH", "/data/checkpoints.sqlite")
+                os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+                _db_connection = sqlite3.connect(db_path, check_same_thread=False, timeout=30)
+                checkpointer = SqliteSaver(_db_connection)
+                checkpointer.setup()
+                _graph = build_graph(checkpointer=checkpointer)
     return _graph
 
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "langgraph-agent-runtime", "version": "0.3.0"}
+    try:
+        roster = configured_roster()
+        return {
+            "ok": True, "service": "langgraph-agent-runtime", "version": "0.4.0",
+            "configured_models": roster, "persistent_checkpointing": True,
+        }
+    except Exception:
+        return {
+            "ok": True, "service": "langgraph-agent-runtime", "version": "0.4.0",
+            "configured_models": [], "persistent_checkpointing": True,
+        }
 
 
 @app.post("/review")
 def review(body: ReviewRequest, authorization: str | None = Header(default=None)):
     require_auth(authorization)
-    required = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"]
-    missing = [key for key in required if not os.getenv(key)]
-    if missing:
-        raise HTTPException(status_code=503, detail={"message": "Provider credentials are not configured", "missing": missing})
+    thread_id = body.conversation_id or str(uuid.uuid4())
     try:
-        result = agent_graph().invoke({"prompt": body.prompt})
+        result = agent_graph().invoke(
+            {"prompt": body.prompt},
+            config={"configurable": {"thread_id": thread_id}},
+        )
+        roster = configured_roster()
+        labels = {entry["role"]: entry["id"] for entry in roster}
         return {
             "engine": "LangGraph",
+            "conversation_id": thread_id,
             "results": [
-                {"agent": "ChatGPT", "role": "معمار و هماهنگ‌کننده", "text": result.get("chatgpt_review", "")},
-                {"agent": "Claude", "role": "بازبین کد", "text": result.get("claude_review", "")},
-                {"agent": "Gemini", "role": "بازرس مستقل و کنترل کیفیت", "text": result.get("gemini_review", "")},
-                {"agent": "جمع‌بندی تیم", "role": "گزارش نهایی", "text": result.get("final_report", "")},
+                {"agent": labels.get("coordinator", "هماهنگ‌کننده"), "role": "معمار و هماهنگ‌کننده", "text": result.get("chatgpt_review", "")},
+                {"agent": labels.get("reviewer", "بازبین"), "role": "بازبین کد", "text": result.get("claude_review", "")},
+                {"agent": labels.get("auditor", "ممیز"), "role": "بازرس مستقل و کنترل کیفیت", "text": result.get("gemini_review", "")},
+                {"agent": labels.get("synthesizer", "جمع‌بندی تیم"), "role": "گزارش نهایی", "text": result.get("final_report", "")},
             ],
             "approval_required_for_changes": True,
         }
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Agent workflow failed; inspect protected server logs.") from exc
 
@@ -72,10 +103,15 @@ def bank_fee_audit(authorization: str | None = Header(default=None)):
         "تکراری‌های قابل اثبات در برابر موارد صرفاً مشکوک، و تست‌های لازم. "
         "اعداد summary را تغییر نده و از روی داده‌های ناقص نتیجه قطعی نساز. "
         "هیچ دستور حذف، اصلاح، تطبیق یا نوشتن در شیت صادر نکن.\n\n"
-        + __import__("json").dumps(report, ensure_ascii=False, default=str)
+        + json.dumps(report, ensure_ascii=False, default=str)
     )
     try:
-        team = agent_graph().invoke({"prompt": prompt})
+        team = agent_graph().invoke(
+            {"prompt": prompt},
+            config={"configurable": {"thread_id": "bank-fee-audit"}},
+        )
+        roster = configured_roster()
+        labels = {entry["role"]: entry["id"] for entry in roster}
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Read-only sheet audit completed, but the AI review workflow failed.") from exc
 
@@ -83,10 +119,10 @@ def bank_fee_audit(authorization: str | None = Header(default=None)):
         "engine": "LangGraph + read-only Google Sheets",
         "report": report,
         "results": [
-            {"agent": "ChatGPT", "role": "تحلیلگر و هماهنگ‌کننده", "text": team.get("chatgpt_review", "")},
-            {"agent": "Claude", "role": "بازبین منطق و شناسه‌ها", "text": team.get("claude_review", "")},
-            {"agent": "Gemini", "role": "ممیز مستقل", "text": team.get("gemini_review", "")},
-            {"agent": "جمع‌بندی تیم", "role": "نتیجه و گام‌های بعدی", "text": team.get("final_report", "")},
+            {"agent": labels.get("coordinator", "هماهنگ‌کننده"), "role": "تحلیلگر و هماهنگ‌کننده", "text": team.get("chatgpt_review", "")},
+            {"agent": labels.get("reviewer", "بازبین"), "role": "بازبین منطق و شناسه‌ها", "text": team.get("claude_review", "")},
+            {"agent": labels.get("auditor", "ممیز"), "role": "ممیز مستقل", "text": team.get("gemini_review", "")},
+            {"agent": labels.get("synthesizer", "جمع‌بندی تیم"), "role": "نتیجه و گام‌های بعدی", "text": team.get("final_report", "")},
         ],
         "approval_required_for_changes": True,
     }

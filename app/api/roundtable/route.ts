@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 export const runtime = "nodejs";
-const Input = z.object({ prompt: z.string().trim().min(5).max(12000) });
+const Input = z.object({
+  prompt: z.string().trim().min(5).max(12000),
+  conversation_id: z.string().min(8).max(80).optional(),
+});
 
 export async function POST(request: Request) {
   const ownerPassword = process.env.AI_TEAM_OWNER_PASSWORD;
@@ -15,7 +18,7 @@ export async function POST(request: Request) {
 
   const parsed = Input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: "متن مسئله باید بین ۵ تا ۱۲۰۰۰ نویسه باشد." }, { status: 400 });
+    return NextResponse.json({ error: "متن مسئله یا شناسه گفت‌وگو معتبر نیست." }, { status: 400 });
   }
 
   const serviceUrl = process.env.AGENT_SERVICE_URL;
@@ -32,7 +35,7 @@ export async function POST(request: Request) {
     const upstream = await fetch(`${serviceUrl.replace(/\/$/, "")}/review`, {
       method: "POST",
       headers,
-      body: JSON.stringify(parsed.data),
+      body: JSON.stringify({ prompt: parsed.data.prompt, conversation_id: parsed.data.conversation_id }),
       cache: "no-store",
       signal: AbortSignal.timeout(180000),
     });

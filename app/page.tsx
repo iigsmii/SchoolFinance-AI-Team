@@ -9,7 +9,7 @@ type AuditReport = {
   findings?: { type: string; severity: string; bank_rows: number[]; bank_id?: string; message: string }[];
   notes?: string[];
 };
-type ApiResult = { results?: AgentResult[]; error?: string; report?: AuditReport };
+type ApiResult = { results?: AgentResult[]; error?: string; report?: AuditReport; conversation_id?: string };
 
 export default function Home() {
   const [prompt, setPrompt] = useState("");
@@ -19,6 +19,7 @@ export default function Home() {
   const [ownerPassword, setOwnerPassword] = useState("");
   const [audit, setAudit] = useState<ApiResult | null>(null);
   const [auditBusy, setAuditBusy] = useState(false);
+  const [conversationId, setConversationId] = useState("");
 
   async function submit() {
     if (!prompt.trim() || busy || !ownerPassword.trim()) return;
@@ -27,10 +28,11 @@ export default function Home() {
       const response = await fetch("/api/roundtable", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-owner-access-key": ownerPassword },
-        body: JSON.stringify({ prompt })
+        body: JSON.stringify({ prompt, conversation_id: conversationId || undefined })
       });
       const data = (await response.json()) as ApiResult;
       if (!response.ok) throw new Error(data.error || "در اجرای درخواست مشکلی پیش آمد.");
+      if (data.conversation_id) setConversationId(data.conversation_id);
       setResults(data.results || []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "خطای ناشناخته");
@@ -64,18 +66,19 @@ export default function Home() {
         <h2>ورود مالک</h2>
         <p className="muted">این محیط خصوصی است و برای مدیران مدارس یا کاربران عادی سامانه در نظر گرفته نشده است.</p>
         <input type="password" value={ownerPassword} onChange={e => setOwnerPassword(e.target.value)} placeholder="رمز خصوصی مالک تیم" autoComplete="current-password" />
+        <div className="actions"><span className="muted">{conversationId ? "ادامه گفت‌وگوی ذخیره‌شده" : "گفت‌وگوی جدید"}</span><button type="button" onClick={() => { setConversationId(""); setResults([]); setPrompt(""); }}>گفت‌وگوی جدید</button></div>
       </section>
       <section className="panel">
         <h2>اعضای تیم</h2>
         <div className="agents">
-          <div className="agent"><b>ChatGPT</b><span className="muted">هماهنگ‌کننده و جمع‌بندی</span></div>
-          <div className="agent"><b>Claude</b><span className="muted">تحلیل کد و علت ریشه‌ای</span></div>
-          <div className="agent"><b>Gemini</b><span className="muted">بازبینی مستقل و نقد</span></div>
+          <div className="agent"><b>مدل هماهنگ‌کننده</b><span className="muted">انتخاب از فهرست مدل‌های قابل تنظیم</span></div>
+          <div className="agent"><b>بازبین مستقل</b><span className="muted">قابل انتخاب از هر ارائه‌دهنده</span></div>
+          <div className="agent"><b>ممیز و کنترل کیفیت</b><span className="muted">قابل انتخاب از هر ارائه‌دهنده</span></div>
         </div>
       </section>
       <section className="panel">
         <h2>موضوع بررسی</h2>
-        <p className="muted">مسئله را بنویس. پس از تنظیم کلیدهای API روی سرور، پاسخ مدل‌ها در همین صفحه نمایش داده می‌شود.</p>
+        <p className="muted">مسئله را بنویس. با شناسه همین گفت‌وگو، حافظه تیم در سرور نگهداری می‌شود و بعد از راه‌اندازی مجدد هم باقی می‌ماند.</p>
         <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="مثلاً: علت اختلاف در تطبیق کارمزدهای بانکی چیست؟" />
         <div className="actions"><span className="muted">هیچ داده‌ای در SchoolFinanceApp تغییر نمی‌کند.</span><button onClick={submit} disabled={busy || !prompt.trim() || !ownerPassword.trim()}>{busy ? "در حال گفت‌وگو..." : "شروع میزگرد"}</button></div>
         {error && <p className="error">{error}</p>}
