@@ -7,6 +7,12 @@ services:
       - ./agent-service/.env
     environment:
       PORT: "8000"
+      PERSISTENCE_DB_PATH: /data/checkpoints.sqlite
+    volumes:
+      - ai-team-data:/data
     # Keep the API private to this machine/reverse proxy by default.
     ports:
       - "127.0.0.1:8000:8000"
+
+volumes:
+  ai-team-data:

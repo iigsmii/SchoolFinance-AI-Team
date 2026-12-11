@@ -1,51 +1,61 @@
 # LangGraph agent service
 
-Python service for the SchoolFinance AI Team. The graph currently runs a bounded review workflow:
-ChatGPT coordinator → Claude code reviewer → Gemini independent auditor → ChatGPT synthesis.
+Python service for the private SchoolFinance AI Team. The graph runs a configurable four-role review:
+coordinator → independent code reviewer → QA/accounting-controls auditor → synthesis.
 
 ## Run locally
 1. Use Python 3.11+.
 2. Create a virtual environment and install `pip install -r requirements.txt`.
 3. Copy `.env.example` to `.env` and set provider credentials.
-4. Export the variables (or load them with your deployment secret manager).
-5. Run `uvicorn app.main:app --host 127.0.0.1 --port 8000`.
+4. Run `uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 
-Health: `GET /health`; review: `POST /review` with `{"prompt":"..."}`.
+Health: `GET /health`; review: `POST /review` with `{"prompt":"...","conversation_id":"optional-stable-id"}`.
 
-## Safety and production notes
+## Provider-neutral model registry
+
+The four roles are `coordinator`, `reviewer`, `auditor`, and `synthesizer`.
+Set `AI_TEAM_MODELS_JSON` to a JSON array. Each entry has `id`, `provider`, `model`,
+`api_key_env`, `role`, optional `enabled`, and optional `base_url`.
+
+Supported adapters:
+- `openai`: OpenAI API.
+- `anthropic`: Anthropic API.
+- `google`: Gemini API.
+- `openai-compatible`: any compatible endpoint, including DeepSeek, Mistral,
+  xAI/Grok, OpenRouter, and self-hosted Ollama endpoints.
+
+Example (store as a single-line JSON value in the server secret manager; never put API
+key values inside this JSON):
+```json
+[
+  {"id":"OpenAI","provider":"openai","model":"gpt-4.1","api_key_env":"OPENAI_API_KEY","role":"coordinator"},
+  {"id":"DeepSeek","provider":"openai-compatible","model":"deepseek-chat","base_url":"https://api.deepseek.com/v1","api_key_env":"DEEPSEEK_API_KEY","role":"reviewer"},
+  {"id":"Gemini","provider":"google","model":"gemini-2.5-pro","api_key_env":"GOOGLE_API_KEY","role":"auditor"},
+  {"id":"Claude","provider":"anthropic","model":"claude-sonnet-4-5","api_key_env":"ANTHROPIC_API_KEY","role":"synthesizer"}
+]
+```
+
+Every enabled role must have a model and its API key environment variable must exist.
+To add another provider that exposes an OpenAI-compatible API, add a new roster entry
+with its endpoint and a server-side key variable. Compatibility, model availability,
+regional access, and pricing must be tested with the provider before enabling it.
+No provider is considered active merely because its adapter is supported.
+
+## Persistent conversations
+
+LangGraph uses SQLite checkpointing at `PERSISTENCE_DB_PATH` (default
+`/data/checkpoints.sqlite`). Docker Compose mounts a named volume at `/data`, so
+checkpoints survive container restarts and image updates. The web client sends the
+conversation ID back on each turn. Keep the volume and back it up securely; deleting
+the volume deletes saved conversations. SQLite is intended for a single service
+instance. Use PostgreSQL before horizontal scaling or multiple concurrent replicas.
+
+## Safety and Google Sheets audit
+
 - This service has no tools for GitHub writes, Google Sheets writes, bank reconciliation, or transaction deletion.
 - All outputs are advisory. Human approval is required before any future code change or external action.
-- Set `TEAM_ACCESS_PASSWORD` before exposing the service; protected endpoints fail closed if it is missing.
-- The graph is currently stateless per request; add a durable checkpointer (e.g. PostgreSQL) before promising persistent conversation memory or resumable approvals.
-- Provider model names are environment overrides; verify availability and account access before deployment.
-
-## Read-only bank fee audit
-
-The `POST /bank-fee-audit` endpoint reads two configured Google Sheets ranges and
-returns deterministic counts plus a three-model review. It does not write to Sheets
-or to the SchoolFinanceApp repository.
-
-Configure these server-side environment variables:
-
-- `GOOGLE_SERVICE_ACCOUNT_JSON`: the service-account JSON object as a single-line JSON string.
-- `GOOGLE_SHEETS_SPREADSHEET_ID`: spreadsheet ID (not a public URL).
-- `BANK_RECONCILIATION_RANGE`: A1 range including a header row for the bank reconciliation data.
-- `TRANSACTIONS_RANGE`: A1 range including a header row for the transaction ledger.
-- `TEAM_ACCESS_PASSWORD`: required bearer token for the agent endpoint; if absent, protected endpoints return 503.
-- `AI_TEAM_OWNER_PASSWORD`: private owner-only password checked by both Next.js API routes; never share it with school managers.
-- `AGENT_SERVICE_TOKEN`: set on the Next.js host to the same value as `TEAM_ACCESS_PASSWORD` on the agent service. Both routes fail closed if it is missing.
-
-Share the spreadsheet with the service-account email as **Viewer**, not Editor.
-The code requests only the `spreadsheets.readonly` OAuth scope. Never commit service
-account JSON or spreadsheet IDs to Git. Keep them in deployment secrets.
-
-The audit recognizes common Persian and English header names for bank transaction ID,
-matched transaction ID, amount, description, status and date. It reports unrecognized
-required columns instead of silently treating missing values as confirmed matches.
-A repeated bank ID is a review candidate, not proof of a duplicate. The endpoint
-returns row numbers and identifiers only; do not expose this endpoint publicly without
-HTTPS, authentication, rate limiting and restricted network access.
-
-The report is advisory. No automatic cleanup, transaction update, reconciliation,
-or Google Sheets write operation exists. Human approval and a separately reviewed
-write workflow would be required for any future mutation.
+- Set `TEAM_ACCESS_PASSWORD`; protected endpoints fail closed if it is missing.
+- Google Sheets scope is read-only. Share the spreadsheet with the service account as Viewer.
+- `AI_TEAM_OWNER_PASSWORD` protects the Next.js owner dashboard; `AGENT_SERVICE_TOKEN` must match `TEAM_ACCESS_PASSWORD`.
+- Never commit provider keys, service-account JSON, or real school/bank data.
+- The graph stores conversation state in SQLite; treat the database as sensitive and restrict backups.
