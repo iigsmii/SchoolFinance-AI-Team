@@ -484,6 +484,9 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
       "پیام متنی بفرست تا چهار مرحله بررسی انجام شود.\n" +
       "/test-gemini — آزمایش یک درخواست کوچک به Gemini\n" +
       "/test-cloudflare — آزمایش مستقل Workers AI\n" +
+      "/repo-status — آزمایش اتصال GitHub و مخزن برنامه\n" +
+      "/review مسئله — خواندن کد واقعی و بررسی مستند\n" +
+      "/fix مسئله — پیشنهاد اصلاح در Pull Request پیش‌نویس\n" +
       "/audit — ممیزی فقط‌خواندنی بانکی (پس از اتصال Google Sheets)\n\n" +
       "در این نسخه چهار نقش با یک مدل میزبانی‌شده روی Cloudflare اجرا می‌شوند؛ دسترسی فقط برای مالک است و ربات در گروه‌ها پاسخ نمی‌دهد.");
     return;
