@@ -490,14 +490,14 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
       await sendTelegram(env, chatId, "در حال دریافت کد واقعی از GitHub و بررسی مسئله هستم...");
       const snapshot = await readSchoolFinanceSource(env, issue);
       if (!snapshot.files.length) throw new Error("هیچ فایل کد قابل خواندن پیدا نشد");
+      const context = formatRepositoryContext(snapshot);
       const results = await runReview(env, "مسئله کاربر:\n" + issue + "\n\n" + context);
       const output = "بررسی مستند کد | commit " + snapshot.sha.slice(0,7) + "\n" +
         results.map(item => "【" + item.role + "】\n" + item.text).join("\n\n");
-        results.map(item => "【" + item.role + "】\\n" + item.text).join("\\n\\n");
       await sendTelegram(env, chatId, output);
+    } catch (error) {
       await sendTelegram(env, chatId, "بررسی مخزن انجام نشد.\nعلت: " + (error instanceof Error ? error.message : "خطای نامشخص") +
         "\nهیچ فایلی در مخزن تغییر نکرده و هیچ داده مالی لمس نشده است.");
-        "\\nهیچ فایلی در مخزن تغییر نکرده و هیچ داده مالی لمس نشده است.");
     }
     return;
   }
