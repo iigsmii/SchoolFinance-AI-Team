@@ -187,7 +187,28 @@ async function askAgent(env: Env, stage: string, roleInstruction: string, prompt
       throw new ReviewFailure(stage,diagnosticId,category);
     }
   }
-  const answer=responseText(raw).trim();
+  let answer=responseText(raw).trim();
+  const firstChoice=raw&&typeof raw==="object"&&Array.isArray((raw as {choices?:unknown[]}).choices)
+    ? (raw as {choices:Array<Record<string,unknown>>}).choices[0] : undefined;
+  const firstFinishReason=firstChoice?.finish_reason;
+  // Some reasoning models spend the entire output budget on internal reasoning and
+  // return finish_reason="length" with message.content=null. Retry once with a
+  // larger budget before reporting an empty response.
+  if(!answer && firstFinishReason==="length" && actualProvider==="cloudflare"){
+    const retryMaxTokens=Math.max(4096,maxTokens*4);
+    console.warn("[ai-provider] empty_response_retry",JSON.stringify({
+      stage,provider:actualProvider,model:MODEL,previousMaxTokens:maxTokens,
+      retryMaxTokens,finishReason:firstFinishReason
+    }));
+    try {
+      raw=await env.AI.run(MODEL,{messages,max_tokens:retryMaxTokens,temperature:0.2});
+      answer=responseText(raw).trim();
+    } catch(retryError) {
+      console.error("[ai-provider] empty_response_retry_failed",JSON.stringify({
+        stage,provider:actualProvider,model:MODEL,...safeErrorFields(retryError)
+      }));
+    }
+  }
   if(!answer){
     const diagnosticId=crypto.randomUUID();
     const obj=raw&&typeof raw==="object"?raw as Record<string,unknown>:null;
@@ -215,7 +236,7 @@ async function runReview(env: Env, prompt: string): Promise<ReviewResult[]> {
     "مسئله برای بررسی:\n"+prompt,650,"gemini");
   const reviewer=await askAgent(env,"code_reviewer",
     "Act as a skeptical senior code reviewer. Challenge assumptions and identify implementation risks and reproducible tests.",
-    "مسئله:\n"+prompt+"\n\nتحلیل هماهنگ‌کننده:\n"+coordinator.text,650,"openai");
+    "مسئله:\n"+prompt+"\n\nتحلیل هماهنگ‌کننده:\n"+coordinator.text,2048,"openai");
   const auditor=await askAgent(env,"independent_auditor",
     "Act as an independent QA and accounting-controls auditor. Focus on data integrity, authorization, privacy, and regression risks.",
     "مسئله:\n"+prompt+"\n\nتحلیل اولیه:\n"+coordinator.text+"\n\nبازبینی کد:\n"+reviewer.text,650,"cloudflare");
