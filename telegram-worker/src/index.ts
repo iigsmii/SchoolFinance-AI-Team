@@ -339,7 +339,7 @@ async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:stri
       throw new Error("محتوای فایل پیشنهادی خارج از محدودیت امن است");
     }
     const segments=item.path.split("/");
-    if (item.path.startsWith("/") || segments.some(segment => !segment || segment==="." || segment==="..") || item.path.includes("\\\\")) {
+    if (item.path.startsWith("/") || segments.some(segment => !segment || segment==="." || segment==="..") || item.path.includes(String.fromCharCode(92))) {
       throw new Error("مسیر فایل پیشنهادی معتبر نیست");
     }
     const existing=allowed.get(item.path);
