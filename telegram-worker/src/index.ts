@@ -259,7 +259,7 @@ function sourceExtension(path: string): string {
   return dot >= 0 ? name.slice(dot) : "";
 }
 
-async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch:string;sha:string;files:Array<{path:string;content:string;sha:string}>;truncated:boolean}> {
+async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch:string;sha:string;files:Array<{path:string;content:string;sha:string;complete:boolean}>;truncated:boolean}> {
   const branch = await githubRequest(env, "/repos/" + SCHOOL_REPO + "/branches/main");
   const sha = String(branch.commit?.sha || "");
   if (!sha) throw new Error("Could not resolve SchoolFinanceApp main commit");
@@ -286,7 +286,7 @@ async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch
     return {entry,score};
   }).sort((a: {entry:any;score:number}, b: {entry:any;score:number}) => b.score-a.score || a.entry.path.localeCompare(b.entry.path));
   const selected = scored.slice(0, 16);
-  const files:Array<{path:string;content:string;sha:string}> = [];
+  const files:Array<{path:string;content:string;sha:string;complete:boolean}> = [];
   let used = 0;
   for (const item of selected) {
     const blob = await githubRequest(env, "/repos/" + SCHOOL_REPO + "/contents/" + item.entry.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + sha);
@@ -296,7 +296,7 @@ async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch
     const remaining = 52000 - used;
     if (remaining <= 0) break;
     const clipped = content.slice(0, remaining);
-    files.push({path:item.entry.path,content:clipped,sha:String(blob.sha || "")});
+    files.push({path:item.entry.path,content:clipped,sha:String(blob.sha || ""),complete:content.length<=remaining});
     used += clipped.length;
   }
   return {branch:"main",sha,files,truncated:Boolean(tree.truncated) || used >= 52000};
@@ -310,7 +310,7 @@ function base64Utf8(value: string): string {
   return btoa(binary);
 }
 
-async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:string;files:Array<{path:string;content:string;sha:string}>}): Promise<{url:string;number:number;branch:string}> {
+async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:string;files:Array<{path:string;content:string;sha:string;complete:boolean}>}): Promise<{url:string;number:number;branch:string}> {
   const sourceContext = formatRepositoryContext({...snapshot,branch:"main",truncated:false});
   const generated = await askAgent(env,"code_patch",
     "You are a conservative senior engineer. Return only a JSON object with keys title, summary, files; files is an array of objects with path and content. Return complete replacement contents, not diffs. Change at most one existing implementation file and optionally one test file. Add or update tests when possible. Only choose paths from the supplied source files, or a new test path under src/ ending .test.ts/.test.tsx/.spec.ts/.spec.tsx. Do not edit configuration, credentials, deployment, data, or financial records. If evidence is insufficient, return an empty files array.",
@@ -335,7 +335,7 @@ async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:stri
     if ((!existing && !isNewTest) || !SOURCE_EXTENSIONS.has(sourceExtension(item.path)) || EXCLUDED_PATH.test(item.path)) {
       throw new Error("مدل تلاش کرد فایلی خارج از محدوده مجاز را تغییر دهد: "+item.path);
     }
-    if (existing && !existing.sha) throw new Error("شناسه نسخه فایل برای تغییر امن موجود نیست");
+    if (existing && (!existing.sha || !existing.complete)) throw new Error("فایل انتخاب‌شده کامل دریافت نشده و برای جلوگیری از حذف ناخواسته تغییر آن مجاز نیست: "+item.path);
     changes.push({path:item.path,content:item.content,...(existing?{sha:existing.sha}:{})});
   }
   const branch="ai-fix-"+crypto.randomUUID().slice(0,8);
@@ -354,7 +354,7 @@ async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:stri
   return {url:String(pr.html_url||""),number:Number(pr.number||0),branch};
 }
 
-function formatRepositoryContext(snapshot: {branch:string;sha:string;files:Array<{path:string;content:string;sha:string}>;truncated:boolean}): string {
+function formatRepositoryContext(snapshot: {branch:string;sha:string;files:Array<{path:string;content:string;sha:string;complete:boolean}>;truncated:boolean}): string {
   return [
     "منبع کد واقعی: مخزن " + SCHOOL_REPO,
     "شاخه: " + snapshot.branch + " | commit: " + snapshot.sha,
