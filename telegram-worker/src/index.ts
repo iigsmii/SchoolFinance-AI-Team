@@ -311,8 +311,31 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
     await sendTelegram(env, chatId,
       "اتاق عملیات هوش مصنوعی آماده است.\n\n" +
       "پیام متنی بفرست تا چهار مرحله بررسی انجام شود.\n" +
+      "/test-gemini — آزمایش یک درخواست کوچک به Gemini\n" +
       "/audit — ممیزی فقط‌خواندنی بانکی (پس از اتصال Google Sheets)\n\n" +
       "در این نسخه چهار نقش با یک مدل میزبانی‌شده روی Cloudflare اجرا می‌شوند؛ دسترسی فقط برای مالک است و ربات در گروه‌ها پاسخ نمی‌دهد.");
+    return;
+  }
+
+  if (text === "/test-gemini") {
+    try {
+      if (providerFor(env, "gemini") !== "gemini") {
+        await sendTelegram(env, chatId, "کلید Gemini در تنظیمات این نسخه در دسترس نیست؛ هیچ درخواست آزمایشی ارسال نشد.");
+        return;
+      }
+      const result = await askAgent(env, "gemini_connection_test",
+        "You are performing a minimal connectivity test. Reply with exactly: اتصال Gemini برقرار است",
+        "فقط عبارت «اتصال Gemini برقرار است» را بنویس.", 40, "gemini");
+      await sendTelegram(env, chatId,
+        "آزمایش Gemini موفق بود.\nارائه‌دهنده: " + result.provider + "\nمدل: " + GEMINI_MODEL + "\nپاسخ: " + result.text);
+    } catch (error) {
+      const failure = error instanceof ReviewFailure ? error : null;
+      await sendTelegram(env, chatId,
+        "آزمایش Gemini ناموفق بود.\nمرحله: " + (failure?.stage || "gemini_connection_test") +
+        "\nعلت: " + (failure?.category || "internal_error") +
+        "\nشناسه پیگیری: " + (failure?.diagnosticId || "ثبت نشده") +
+        "\nهیچ Billing یا پرداختی فعال نشده است.");
+    }
     return;
   }
 
