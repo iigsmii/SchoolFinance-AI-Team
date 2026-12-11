@@ -1,0 +1,12 @@
+services:
+  agent-service:
+    build:
+      context: ./agent-service
+    restart: unless-stopped
+    env_file:
+      - ./agent-service/.env
+    environment:
+      PORT: "8000"
+    # Keep the API private to this machine/reverse proxy by default.
+    ports:
+      - "127.0.0.1:8000:8000"
