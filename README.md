@@ -1,10 +1,14 @@
 # SchoolFinance AI Team
 
-A private, mobile-friendly multi-agent workspace for investigating and improving SchoolFinanceApp.
+A private, owner-only multi-agent workspace for investigating and improving SchoolFinanceApp. It is isolated from the school app and never serves school managers.
 
-## Current status
+## Current capabilities
 
-This repository contains the initial scaffold. Provider API calls are intentionally disabled until server-side credentials are configured.
+- LangGraph workflow with configurable coordinator, reviewer, auditor, and synthesizer roles.
+- Provider adapters for OpenAI, Anthropic, Google Gemini, and OpenAI-compatible endpoints (e.g. DeepSeek, Mistral, xAI/Grok, OpenRouter, and Ollama).
+- SQLite-backed persistent conversation checkpoints in the Docker volume.
+- Owner login with signed HttpOnly session cookie; no school-manager accounts or public registration.
+- Read-only Google Sheets bank audit; no write, delete, or reconciliation actions.
 
 ## Safety principles
 
