@@ -15,6 +15,8 @@ interface Env {
   TELEGRAM_WEBHOOK_SECRET: string;
   TELEGRAM_OWNER_ID: string;
   AGENT_SERVICE_TOKEN?: string;
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
 }
 
 interface TelegramUpdate {
@@ -34,6 +36,7 @@ interface ExecutionContext {
 interface ReviewResult {
   agent: string;
   role: string;
+  provider: string;
   text: string;
 }
 
@@ -60,6 +63,44 @@ function safeErrorFields(error: unknown): { name: string; code?: string; status?
 }
 
 const MODEL = "@cf/openai/gpt-oss-20b";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const OPENAI_MODEL = "gpt-6.2-sol";
+type Provider = "cloudflare" | "gemini" | "openai";
+function providerFor(env: Env, requested: Provider): Provider {
+  if (requested === "gemini" && !env.GEMINI_API_KEY) return "cloudflare";
+  if (requested === "openai" && !env.OPENAI_API_KEY) return "cloudflare";
+  return requested;
+}
+function providerModel(provider: Provider): string {
+  return provider === "gemini" ? GEMINI_MODEL : provider === "openai" ? OPENAI_MODEL : MODEL;
+}
+async function callExternalProvider(provider: Exclude<Provider, "cloudflare">, env: Env,
+  messages: Array<{ role: "system" | "user"; content: string }>, maxTokens: number): Promise<unknown> {
+  let response: Response;
+  if (provider === "gemini") {
+    const system = messages.find(m => m.role === "system")?.content || "";
+    const user = messages.filter(m => m.role === "user").map(m => m.content).join("\n\n");
+    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY || "" },
+      body: JSON.stringify({ system_instruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: user }] }],
+        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.2 } }),
+    });
+  } else {
+    response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.OPENAI_API_KEY || ""}` },
+      body: JSON.stringify({ model: OPENAI_MODEL, messages, max_completion_tokens: maxTokens }),
+    });
+  }
+  if (!response.ok) {
+    const status=response.status;
+    const category=status===429?"rate_limited":status===401||status===403?"authorization":status>=500?"provider_unavailable":"provider_request_error";
+    throw Object.assign(new Error("External AI provider request failed"),{status,category});
+  }
+  return response.json();
+}
 const SAFETY =
   "You are reviewing a school finance application. Reply in Persian. " +
   "Separate verified facts from hypotheses. Never claim to inspect files, code, or live data " +
@@ -80,12 +121,15 @@ function responseText(value: unknown): string {
     output_text?: unknown;
     output?: unknown;
     text?: unknown;
+    candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
     choices?: Array<{ message?: { content?: unknown } }>;
   };
   if (typeof item.response === "string") return item.response;
   if (typeof item.output_text === "string") return item.output_text;
   if (typeof item.output === "string") return item.output;
   if (typeof item.text === "string") return item.text;
+  const parts=item.candidates?.[0]?.content?.parts;
+  if(Array.isArray(parts)){const extracted=parts.map(p=>typeof p.text==="string"?p.text:"").join("\n").trim();if(extracted)return extracted;}
   const content = item.choices?.[0]?.message?.content;
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -100,95 +144,55 @@ function responseText(value: unknown): string {
   return "";
 }
 
-async function askAgent(
-  env: Env,
-  stage: string,
-  roleInstruction: string,
-  prompt: string,
-  maxTokens = 650,
-): Promise<string> {
-  const startedAt = Date.now();
-  let raw: unknown;
+async function askAgent(env: Env, stage: string, roleInstruction: string, prompt: string,
+  maxTokens=650, requestedProvider: Provider="cloudflare"): Promise<{text:string;provider:string}> {
+  const startedAt=Date.now(), provider=providerFor(env,requestedProvider), model=providerModel(provider);
+  const messages=[
+    {role:"system" as const,content:SAFETY+" "+roleInstruction},
+    {role:"user" as const,content:prompt},
+  ];
+  let raw:unknown;
   try {
-    raw = await env.AI.run(MODEL, {
-      messages: [
-        { role: "system", content: SAFETY + " " + roleInstruction },
-        { role: "user", content: prompt },
-      ],
-      max_tokens: maxTokens,
-      temperature: 0.2,
-    });
-  } catch (error) {
-    const diagnosticId = crypto.randomUUID();
-    const fields = safeErrorFields(error);
-    const category = fields.status === 429 || fields.code === "429"
-      ? "rate_limited"
-      : fields.status === 401 || fields.status === 403
-        ? "authorization"
-        : "inference_error";
-    console.error("[workers-ai] inference_failure", JSON.stringify({
-      diagnosticId, stage, model: MODEL, category, ...fields,
-      elapsedMs: Date.now() - startedAt,
-    }));
-    throw new ReviewFailure(stage, diagnosticId, category);
+    raw=provider==="cloudflare"
+      ? await env.AI.run(MODEL,{messages,max_tokens:maxTokens,temperature:0.2})
+      : await callExternalProvider(provider,env,messages,maxTokens);
+  } catch(error) {
+    const diagnosticId=crypto.randomUUID(), fields=safeErrorFields(error);
+    const category=(error as {category?:string})?.category ||
+      (fields.status===429||fields.code==="429"?"rate_limited":fields.status===401||fields.status===403?"authorization":"inference_error");
+    console.error("[ai-provider] inference_failure",JSON.stringify({diagnosticId,stage,provider,model,category,...fields,elapsedMs:Date.now()-startedAt}));
+    throw new ReviewFailure(stage,diagnosticId,category);
   }
-
-  const answer = responseText(raw).trim();
-  if (!answer) {
-    const diagnosticId = crypto.randomUUID();
-    const shape = raw && typeof raw === "object"
-      ? Object.keys(raw as Record<string, unknown>).slice(0, 20)
-      : [raw === null ? "null" : typeof raw];
-    console.error("[workers-ai] empty_response", JSON.stringify({
-      diagnosticId, stage, model: MODEL, category: "empty_response",
-      responseShape: shape, elapsedMs: Date.now() - startedAt,
-    }));
-    throw new ReviewFailure(stage, diagnosticId, "empty_response");
+  const answer=responseText(raw).trim();
+  if(!answer){
+    const diagnosticId=crypto.randomUUID();
+    const shape=raw&&typeof raw==="object"?Object.keys(raw as Record<string,unknown>).slice(0,20):[raw===null?"null":typeof raw];
+    console.error("[ai-provider] empty_response",JSON.stringify({diagnosticId,stage,provider,model,category:"empty_response",responseShape:shape,elapsedMs:Date.now()-startedAt}));
+    throw new ReviewFailure(stage,diagnosticId,"empty_response");
   }
-  console.log("[workers-ai] inference_success", JSON.stringify({
-    stage, model: MODEL, elapsedMs: Date.now() - startedAt,
-    responseChars: answer.length,
-  }));
-  return answer;
+  console.log("[ai-provider] inference_success",JSON.stringify({stage,provider,model,elapsedMs:Date.now()-startedAt,responseChars:answer.length}));
+  return {text:answer,provider};
 }
-
 async function runReview(env: Env, prompt: string): Promise<ReviewResult[]> {
-  const coordinator = await askAgent(
-    env,
-    "coordinator",
+  const coordinator=await askAgent(env,"coordinator",
     "Act as the coordinating software architect. Identify the likely architecture and root causes, but mark uncertainty.",
-    "مسئله برای بررسی:\n" + prompt,
-  );
-  const reviewer = await askAgent(
-    env,
-    "code_reviewer",
+    "مسئله برای بررسی:\n"+prompt,650,"gemini");
+  const reviewer=await askAgent(env,"code_reviewer",
     "Act as a skeptical senior code reviewer. Challenge assumptions and identify implementation risks and reproducible tests.",
-    "مسئله:\n" + prompt + "\n\nتحلیل هماهنگ‌کننده:\n" + coordinator,
-  );
-  const auditor = await askAgent(
-    env,
-    "independent_auditor",
+    "مسئله:\n"+prompt+"\n\nتحلیل هماهنگ‌کننده:\n"+coordinator.text,650,"openai");
+  const auditor=await askAgent(env,"independent_auditor",
     "Act as an independent QA and accounting-controls auditor. Focus on data integrity, authorization, privacy, and regression risks.",
-    "مسئله:\n" + prompt + "\n\nتحلیل اولیه:\n" + coordinator + "\n\nبازبینی کد:\n" + reviewer,
-  );
-  const synthesis = await askAgent(
-    env,
-    "synthesis",
+    "مسئله:\n"+prompt+"\n\nتحلیل اولیه:\n"+coordinator.text+"\n\nبازبینی کد:\n"+reviewer.text,650,"cloudflare");
+  const synthesis=await askAgent(env,"synthesis",
     "Synthesize the three reviews. Show agreement, disagreement, evidence gaps, prioritized diagnostic steps, and regression tests. Never prescribe direct production data changes.",
-    "مسئله:\n" + prompt +
-      "\n\nهماهنگ‌کننده:\n" + coordinator +
-      "\n\nبازبین کد:\n" + reviewer +
-      "\n\nممیز مستقل:\n" + auditor,
-    850,
-  );
+    "مسئله:\n"+prompt+"\n\nهماهنگ‌کننده:\n"+coordinator.text+"\n\nبازبین کد:\n"+reviewer.text+"\n\nممیز مستقل:\n"+auditor.text,850,"openai");
   return [
-    { agent: "هماهنگ‌کننده", role: "معمار و هماهنگ‌کننده", text: coordinator },
-    { agent: "بازبین کد", role: "بازبینی مستقل کد", text: reviewer },
-    { agent: "ممیز مستقل", role: "کنترل کیفیت و سلامت مالی", text: auditor },
-    { agent: "جمع‌بندی تیم", role: "گزارش نهایی", text: synthesis },
+    {agent:"هماهنگ‌کننده",role:"معمار و هماهنگ‌کننده",provider:coordinator.provider,text:coordinator.text},
+    {agent:"بازبین کد",role:"بازبینی مستقل کد",provider:reviewer.provider,text:reviewer.text},
+    {agent:"ممیز مستقل",role:"کنترل کیفیت و سلامت مالی",provider:auditor.provider,text:auditor.text},
+    {agent:"جمع‌بندی تیم",role:"گزارش نهایی",provider:synthesis.provider,text:synthesis.text},
   ];
 }
-
 function isServiceAuthorized(request: Request, env: Env): boolean {
   const token = env.AGENT_SERVICE_TOKEN;
   return Boolean(token && request.headers.get("Authorization") === `Bearer ${token}`);
@@ -235,6 +239,7 @@ export default {
         service: "schoolfinance-ai-telegram",
         mode: "workers-ai",
         ai_binding: Boolean(env.AI),
+        providers: { cloudflare: Boolean(env.AI), gemini: Boolean(env.GEMINI_API_KEY), openai: Boolean(env.OPENAI_API_KEY) },
       });
     }
 
@@ -248,7 +253,7 @@ export default {
       }
       try {
         const results = await runReview(env, body.prompt.trim());
-        return json({ engine: "Cloudflare Workers AI multi-stage review", model: MODEL, results, approval_required_for_changes: true });
+        return json({ engine: "multi-provider multi-stage review", models: { cloudflare: MODEL, gemini: GEMINI_MODEL, openai: OPENAI_MODEL }, results, approval_required_for_changes: true, read_only: true });
       } catch (error) {
         const failure = error instanceof ReviewFailure ? {
           stage: error.stage, category: error.category, diagnostic_id: error.diagnosticId,
