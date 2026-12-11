@@ -20,7 +20,9 @@ def health():
 @app.post("/review")
 def review(body: ReviewRequest, authorization: str | None = Header(default=None)):
     expected = os.getenv("TEAM_ACCESS_PASSWORD")
-    if expected and authorization != f"Bearer {expected}":
+    if not expected:
+        raise HTTPException(status_code=503, detail="Service authentication is not configured")
+    if authorization != f"Bearer {expected}":
         raise HTTPException(status_code=401, detail="Unauthorized")
     required = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"]
     missing = [key for key in required if not os.getenv(key)]
