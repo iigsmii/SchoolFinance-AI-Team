@@ -4,6 +4,8 @@ on:
     branches: [main, "feat/**"]
   pull_request:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   docker-build:
     runs-on: ubuntu-latest
@@ -46,6 +48,16 @@ jobs:
           node-version: "20"
       - run: npx --yes wrangler@4 deploy --dry-run --config telegram-worker/wrangler.toml
       - run: npx --yes esbuild@0.25.0 telegram-worker/src/index.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=telegram-worker/build/index.js
+      - name: Commit compiled Worker bundle on branch pushes
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f telegram-worker/build/index.js
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update compiled Telegram Worker bundle"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: telegram-worker-bundle
