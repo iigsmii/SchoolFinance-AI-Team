@@ -37,6 +37,28 @@ interface ReviewResult {
   text: string;
 }
 
+class ReviewFailure extends Error {
+  constructor(
+    readonly stage: string,
+    readonly diagnosticId: string,
+    readonly category: string,
+  ) {
+    super(`Workers AI failed at ${stage} (${category})`);
+    this.name = "ReviewFailure";
+  }
+}
+
+function safeErrorFields(error: unknown): { name: string; code?: string; status?: number } {
+  if (!error || typeof error !== "object") return { name: "UnknownError" };
+  const item = error as { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown };
+  return {
+    name: typeof item.name === "string" ? item.name.slice(0, 80) : "Error",
+    ...(typeof item.code === "string" || typeof item.code === "number" ? { code: String(item.code).slice(0, 80) } : {}),
+    ...(typeof item.status === "number" ? { status: item.status } :
+      typeof item.statusCode === "number" ? { status: item.statusCode } : {}),
+  };
+}
+
 const MODEL = "@cf/openai/gpt-oss-20b";
 const SAFETY =
   "You are reviewing a school finance application. Reply in Persian. " +
@@ -56,51 +78,102 @@ function responseText(value: unknown): string {
   const item = value as {
     response?: unknown;
     output_text?: unknown;
+    output?: unknown;
+    text?: unknown;
     choices?: Array<{ message?: { content?: unknown } }>;
   };
   if (typeof item.response === "string") return item.response;
   if (typeof item.output_text === "string") return item.output_text;
+  if (typeof item.output === "string") return item.output;
+  if (typeof item.text === "string") return item.text;
   const content = item.choices?.[0]?.message?.content;
-  return typeof content === "string" ? content : "";
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map(part => {
+      if (part && typeof part === "object" && "text" in part &&
+          typeof (part as { text?: unknown }).text === "string") {
+        return (part as { text: string }).text;
+      }
+      return "";
+    }).join("\n");
+  }
+  return "";
 }
 
 async function askAgent(
   env: Env,
+  stage: string,
   roleInstruction: string,
   prompt: string,
   maxTokens = 650,
 ): Promise<string> {
-  const raw = await env.AI.run(MODEL, {
-    messages: [
-      { role: "system", content: SAFETY + " " + roleInstruction },
-      { role: "user", content: prompt },
-    ],
-    max_tokens: maxTokens,
-    temperature: 0.2,
-  });
+  const startedAt = Date.now();
+  let raw: unknown;
+  try {
+    raw = await env.AI.run(MODEL, {
+      messages: [
+        { role: "system", content: SAFETY + " " + roleInstruction },
+        { role: "user", content: prompt },
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.2,
+    });
+  } catch (error) {
+    const diagnosticId = crypto.randomUUID();
+    const fields = safeErrorFields(error);
+    const category = fields.status === 429 || fields.code === "429"
+      ? "rate_limited"
+      : fields.status === 401 || fields.status === 403
+        ? "authorization"
+        : "inference_error";
+    console.error("[workers-ai] inference_failure", JSON.stringify({
+      diagnosticId, stage, model: MODEL, category, ...fields,
+      elapsedMs: Date.now() - startedAt,
+    }));
+    throw new ReviewFailure(stage, diagnosticId, category);
+  }
+
   const answer = responseText(raw).trim();
-  if (!answer) throw new Error("The model returned an empty response");
+  if (!answer) {
+    const diagnosticId = crypto.randomUUID();
+    const shape = raw && typeof raw === "object"
+      ? Object.keys(raw as Record<string, unknown>).slice(0, 20)
+      : [raw === null ? "null" : typeof raw];
+    console.error("[workers-ai] empty_response", JSON.stringify({
+      diagnosticId, stage, model: MODEL, category: "empty_response",
+      responseShape: shape, elapsedMs: Date.now() - startedAt,
+    }));
+    throw new ReviewFailure(stage, diagnosticId, "empty_response");
+  }
+  console.log("[workers-ai] inference_success", JSON.stringify({
+    stage, model: MODEL, elapsedMs: Date.now() - startedAt,
+    responseChars: answer.length,
+  }));
   return answer;
 }
 
 async function runReview(env: Env, prompt: string): Promise<ReviewResult[]> {
   const coordinator = await askAgent(
     env,
+    "coordinator",
     "Act as the coordinating software architect. Identify the likely architecture and root causes, but mark uncertainty.",
     "مسئله برای بررسی:\n" + prompt,
   );
   const reviewer = await askAgent(
     env,
+    "code_reviewer",
     "Act as a skeptical senior code reviewer. Challenge assumptions and identify implementation risks and reproducible tests.",
     "مسئله:\n" + prompt + "\n\nتحلیل هماهنگ‌کننده:\n" + coordinator,
   );
   const auditor = await askAgent(
     env,
+    "independent_auditor",
     "Act as an independent QA and accounting-controls auditor. Focus on data integrity, authorization, privacy, and regression risks.",
     "مسئله:\n" + prompt + "\n\nتحلیل اولیه:\n" + coordinator + "\n\nبازبینی کد:\n" + reviewer,
   );
   const synthesis = await askAgent(
     env,
+    "synthesis",
     "Synthesize the three reviews. Show agreement, disagreement, evidence gaps, prioritized diagnostic steps, and regression tests. Never prescribe direct production data changes.",
     "مسئله:\n" + prompt +
       "\n\nهماهنگ‌کننده:\n" + coordinator +
@@ -176,8 +249,11 @@ export default {
       try {
         const results = await runReview(env, body.prompt.trim());
         return json({ engine: "Cloudflare Workers AI multi-stage review", model: MODEL, results, approval_required_for_changes: true });
-      } catch {
-        return json({ error: "AI review failed. Check Workers AI availability and usage limits." }, 502);
+      } catch (error) {
+        const failure = error instanceof ReviewFailure ? {
+          stage: error.stage, category: error.category, diagnostic_id: error.diagnosticId,
+        } : { stage: "unknown", category: "internal_error" };
+        return json({ error: "AI review failed.", diagnostic: failure, read_only: true }, 502);
       }
     }
 
@@ -243,9 +319,24 @@ async function processMessage(text: string, chatId: string, env: Env): Promise<v
     const results = await runReview(env, text);
     const output = results.map(item => `【${item.role}】\n${item.text}`).join("\n\n");
     await sendTelegram(env, chatId, output);
-  } catch {
+  } catch (error) {
+    const failure = error instanceof ReviewFailure ? error : null;
+    if (failure) {
+      console.error("[workers-ai] review_aborted", JSON.stringify({
+        stage: failure.stage, category: failure.category,
+        diagnosticId: failure.diagnosticId, model: MODEL,
+      }));
+    } else {
+      console.error("[workers-ai] review_aborted", JSON.stringify({
+        stage: "unknown", category: "internal_error", model: MODEL,
+      }));
+    }
+    const detail = failure
+      ? `مرحله: ${failure.stage}\\nعلت: ${failure.category}\\nشناسه پیگیری: ${failure.diagnosticId}`
+      : "مرحله نامشخص؛ جزئیات در لاگ Worker ثبت شد.";
     await sendTelegram(env, chatId,
-      "اجرای بررسی هوش مصنوعی ناموفق بود. سهمیه روزانه Workers AI، وضعیت مدل و لاگ Worker را بررسی کن. هیچ تغییری در داده‌های مالی انجام نشده است.");
+      "اجرای بررسی هوش مصنوعی ناموفق بود.\\n" + detail +
+      "\\nهیچ تغییری در داده‌های مالی انجام نشده است.");
   }
 }
 
