@@ -280,7 +280,7 @@ async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch
     (entry.path.startsWith("src/") || entry.path === "SchoolFinanceApp_GoogleAppsScript_FINAL.gs") &&
     SOURCE_EXTENSIONS.has(sourceExtension(entry.path)) && !EXCLUDED_PATH.test(entry.path)
   );
-  const scored = candidates.map((entry:any) => {
+  const scored = candidates.map((entry:any): {entry:any;score:number} => {
     const path = entry.path.toLowerCase();
     const hintScore = hintPaths.reduce((n,h) => n + (path.includes(h) ? 10 : 0), 0);
     const wordScore = words.reduce((n,w) => n + (path.includes(w) ? 5 : 0), 0);
@@ -288,10 +288,10 @@ async function readSchoolFinanceSource(env: Env, issue: string): Promise<{branch
       (/(mainactivity|transaction|expense|student|salary|payroll|bank|sync|api|service|repository|sheet|appscript|code\\.gs)/i.test(path) ? 2 : 0);
     return {entry,score};
   }).sort((a: {entry:any;score:number}, b: {entry:any;score:number}) => b.score-a.score || a.entry.path.localeCompare(b.entry.path));
-  if (hintPaths.length && !scored.some(item => item.score >= 10)) {
+  if (hintPaths.length && !scored.some((item: {entry:any;score:number}) => item.score >= 10)) {
     throw new Error("فایل مرتبط با موضوع در مسیرهای شناخته‌شده پیدا نشد؛ برای جلوگیری از بررسی یا اصلاح فایل نامرتبط، عملیات متوقف شد");
   }
-  const selected = scored.filter(item => item.score > 0).slice(0, 16);
+  const selected = scored.filter((item: {entry:any;score:number}) => item.score > 0).slice(0, 16);
   const files:Array<{path:string;content:string;sha:string;complete:boolean}> = [];
   let used = 0;
   for (const item of selected) {
@@ -339,7 +339,7 @@ async function createFixPullRequest(env: Env, issue: string, snapshot: {sha:stri
       throw new Error("محتوای فایل پیشنهادی خارج از محدودیت امن است");
     }
     const segments=item.path.split("/");
-    if (item.path.startsWith("/") || segments.some(segment => !segment || segment==="." || segment==="..") || item.path.includes(String.fromCharCode(92))) {
+    if (item.path.startsWith("/") || segments.some((segment:string) => !segment || segment==="." || segment==="..") || item.path.includes(String.fromCharCode(92))) {
       throw new Error("مسیر فایل پیشنهادی معتبر نیست");
     }
     const existing=allowed.get(item.path);
