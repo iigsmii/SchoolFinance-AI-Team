@@ -642,3 +642,4 @@ function splitMessage(value: string, limit: number): string[] {
   }
   if (remaining) chunks.push(remaining);
   return chunks;
+}
